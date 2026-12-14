@@ -5,7 +5,7 @@
 
 namespace light {
 struct Panel {
-    static constexpr int w=1080,h=858;
+    static constexpr int w=1080,h=952;
     FT_Library lib=nullptr;
     FT_Face face=nullptr;
     std::vector<uint32_t> pixels;
@@ -63,14 +63,15 @@ struct Panel {
         }
     }
     bool update(const Settings& s,const std::vector<fs::path>& files,bool ready){
-        const char* names[]={"Music","Track","Effect","Depth","Ribbons","Near Lights","World Size"};
+        const char* names[]={"Music","Track","Effect","Depth","Ribbons","Near Lights","World Size","Sequence"};
         auto percent=[](int n){return std::to_string(n)+"%";};
         std::string values[]={
             s.source==Synth?"Built-in":s.source==Files?"Music Folder":s.source==Live?"System Audio":"AirPlay",
             s.source==Synth?"Night Circuit":s.source==AirPlay?(ready?"Steam Frame":"Waiting for Receiver"):
                  s.source==Live?(ready?"Speaker Output":"Connecting…"):
                  (ready?files.at(s.track).stem().string():"No Playable Music"),
-            effect_name(effects()[s.preset]),percent(s.depth),percent(s.orbit),percent(s.nearLights),percent(s.size)};
+            effect_name(effects()[s.preset]),percent(s.depth),percent(s.orbit),percent(s.nearLights),percent(s.size),
+            s.sequence?"Random Blend":"Manual"};
         std::string id=std::to_string(s.row)+(s.paused?"-":"+");
         for(auto& v:values)id+="|"+v;
         if(id==key)return false;
@@ -83,7 +84,7 @@ struct Panel {
         text(155,92,panelTitle,47,white);
         if(s.paused)text(w-62,88,"Paused",32,mint,350,true);
         box(56,143,w-112,2,0x303953);
-        for(int i=0;i<7;i++){
+        for(int i=0;i<8;i++){
             int y=167+i*94;
             bool selected=s.row==i;
             if(selected){

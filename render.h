@@ -155,7 +155,7 @@ struct Renderer {
 #endif
                 if(pass==3){
                     uv=corners[gl_VertexID];
-                    p=vec3((uv-.5)*vec2(1.28,-1.017),-1.38);
+                    p=vec3((uv-.5)*vec2(1.28,-1.128),-1.38);
                 }else{
                     // Blend reciprocal radius so the control is linear in disparity.
                     float r=length(p);

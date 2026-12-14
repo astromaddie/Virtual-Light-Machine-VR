@@ -9,7 +9,7 @@ namespace light {
 enum Source {Synth,Files,Live,AirPlay};
 inline int wrap(int value,int n){return n?(value%n+n)%n:0;}
 struct Settings {
-    int source=Synth,track=0,preset=0,depth=100,orbit=65,size=100,nearLights=85;
+    int source=Synth,track=0,preset=0,depth=100,orbit=65,size=100,nearLights=85,sequence=0;
     bool paused=false,panel=false;
     int row=0;
     uint32_t pad=0;
@@ -23,10 +23,11 @@ struct Settings {
         case 4:orbit=std::clamp(orbit+delta*5,0,100);break;
         case 5:nearLights=std::clamp(nearLights+delta*5,0,100);break;
         case 6:size=std::clamp(size+delta*5,50,200);break;
+        case 7:sequence=!sequence;break;
         }
     }
     void navigate(int delta){
-        row=wrap(row+delta,7);
+        row=wrap(row+delta,8);
         if(row==1 && source!=Files)row+=delta;
     }
     void load(const fs::path& path,int count){
@@ -36,6 +37,8 @@ struct Settings {
            a.depth>=0 && a.depth<=150 && a.orbit>=0 && a.orbit<=100 && a.size>=50 && a.size<=200){
             int near;
             if(f>>near && near>=0 && near<=100)a.nearLights=near;
+            int sequence;
+            if(f>>sequence && (sequence==0 || sequence==1))a.sequence=sequence;
             if(!count && a.source==Files)a.source=Synth;
             a.track=wrap(a.track,count);*this=a;
         }
@@ -44,7 +47,7 @@ struct Settings {
         fs::create_directories(path.parent_path());
         auto temp=path.string()+".tmp";
         std::ofstream f(temp);
-        f<<(source==AirPlay?Live:source)<<" "<<track<<" "<<preset<<" "<<depth<<" "<<orbit<<" "<<size<<" "<<nearLights<<"\n";f.close();
+        f<<(source==AirPlay?Live:source)<<" "<<track<<" "<<preset<<" "<<depth<<" "<<orbit<<" "<<size<<" "<<nearLights<<" "<<sequence<<"\n";f.close();
         if(f)fs::rename(temp,path);
     }
 };
@@ -136,7 +139,7 @@ struct Player {
                 Block pcm{};
                 available=monitor.poll(pcm) && (source!=AirPlay || receiver.started);
                 if(std::any_of(pcm.begin(),pcm.end(),[](int16_t n){return abs(int(n))>12;}))++liveSignal;
-                machine.advance(pcm,s.preset,s.pad);
+                machine.advance(pcm,s.preset,s.pad,s.sequence!=0);
             }
             return liveTicks>0;
         }
@@ -149,7 +152,7 @@ struct Player {
         if(!queued && output.playing)++output.empty;
         bool changed=false;
         while(!output.pending.empty() && queued<=(output.pending.size()-1)*735){
-            machine.advance(output.pending.front(),s.preset,s.pad);
+            machine.advance(output.pending.front(),s.preset,s.pad,s.sequence!=0);
             output.pending.pop_front();changed=true;
         }
         while(output.pending.size()<4){
@@ -195,6 +198,8 @@ struct Worker {
     bool buffered=false;
     int overflow=0;
 #endif
+    // VLM_TIMING=1 logs slow worker steps.
+    const bool timing=std::getenv("VLM_TIMING") && *std::getenv("VLM_TIMING")=='1';
     std::exception_ptr failure;
     std::thread worker;
     explicit Worker(const std::vector<fs::path>& files,const Settings& initial)
@@ -258,8 +263,13 @@ struct Worker {
             auto epoch=generation;
             Settings s=request;int ticks=pending;pending=0;
             lock.unlock();
+            auto began=std::chrono::steady_clock::now();
             bool changed=player.step(s,ticks);
             if(changed)player.machine.snapshot(work);
+            if(timing){
+                double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
+                if(ms>12)std::cerr<<"[timing] worker "<<ms<<" ms ticks="<<ticks<<" at "<<player.machine.ticks<<"\n";
+            }
             lock.lock();
             // A seek, pause or focus change can overlap file or bus work.
             if(epoch!=generation)continue;

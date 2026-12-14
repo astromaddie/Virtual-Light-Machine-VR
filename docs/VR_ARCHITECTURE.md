@@ -14,7 +14,9 @@ Each sample has a position and a radius in metres. I draw the projected density 
 
 ## Neon VR
 
-Blades normally plays a stick sequence when you leave the controls alone. That can turn the camera or spin the whole feedback image. I've disabled those idle sequences in VR. The presets still get their music bands and controller buttons.
+Blades plays a stick sequence when you leave the controls alone. It turns the camera and spins the whole feedback image, and I keep it in VR. `NEON_STILL=1` turns it off. The presets get their music bands and controller buttons either way.
+
+For Random Blend the bass bands are log-compressed, so a 15% rise over the recent average marks a kick. On the Frame a Neon preset change costs one 14 to 19 ms step while Blades loads it, then a few slow frames. Two 30-second runs with four changes each missed 2 and 4 intervals. VLM's blend held 120 Hz with none.
 
 The original feedback passes draw at 512 × 512. I rasterise those same passes at 1536 × 1024 to give the 180° wrap more detail. The final mix runs at 2384 × 1344 at the same 60 ticks per second. The headset tracks each eye independently.
 

@@ -29,6 +29,7 @@ struct Scene {
     std::vector<Vertex> mesh;
     std::vector<Light> lights;
     uint64_t tick=0;
+    float energy=0,bass=0;
     int sky=0,objects=0;
     int spatial=0,models=0;
     void quad(Vertex a,Vertex b,Vertex c,Vertex d){mesh.insert(mesh.end(),{a,b,c,c,d,a});}
@@ -173,6 +174,13 @@ struct Machine {
     vlm_engine::Engine engine;
     vlm_space::Field field;
     Layers layers;
+    // Sequence changes start the next effect on a second engine from a dark
+    // screen and mix the two pictures, so the old effect fades into the new.
+    std::vector<uint8_t> core;
+    std::unique_ptr<vlm_engine::Engine> fading;
+    std::vector<uint32_t> mixed;
+    int fadeTick=0;
+    static constexpr int fadeTicks=150;
 #endif
     Volume volume;
     std::array<float,24> levels{};
@@ -190,6 +198,7 @@ struct Machine {
         auto e=effects().at(index);
         if(vlm_cart::Build(bytes,&info,&why).empty() || !engine.Start(info.core,e.bank,e.effect,&why))
             throw std::runtime_error(why);
+        core=info.core;
         engine.SetWide(64);selected=index;field.history=true;
 #endif
     }
@@ -211,8 +220,15 @@ struct Machine {
             levels[i]=std::lerp(levels[i],target,target>levels[i]?.64f:.099f);
         }
     }
-    void advance(const Block& pcm,int index,uint32_t pad){
+    // Mean level of the 24 bands, for the sequencer's beat check.
+    float energy()const{float e=0;for(float l:levels)e+=l;return e/24;}
+    // Bass level, for the sequencer's beat check.
+    float bass()const{return (levels[0]+levels[1]+levels[2]+levels[3])/4;}
+    // blend: a sequence change. Blades crossfades its own presets, so only the
+    // VLM needs help.
+    void advance(const Block& pcm,int index,uint32_t pad,bool blend=false){
 #ifdef LIGHT_NEON
+        (void)blend;
         analyse(pcm);
         nd3d::Frame frame;
         std::array<float,24> bands{};
@@ -224,16 +240,49 @@ struct Machine {
         source.stream->publish(std::move(frame));
 #else
         auto effect=effects().at(index);
-        if(index!=selected){engine.Select(effect.bank,effect.effect);selected=index;layers={};}
+        std::string why;
+        if(index!=selected){
+            if(blend){
+                fading=std::make_unique<vlm_engine::Engine>(std::move(engine));
+                engine=vlm_engine::Engine{};
+                if(!engine.Start(core,effect.bank,effect.effect,&why))throw std::runtime_error(why);
+                engine.SetWide(64);fadeTick=0;
+            }else{
+                engine.Select(effect.bank,effect.effect);fading.reset();
+            }
+            // A blend lets the old light layers decay on their own.
+            selected=index;if(!blend)layers={};
+        }
         engine.Push(pcm.data(),735);
         engine.SetPad(pad);
         if(pad)engine.SetVlmMode();
-        std::string why;
-        vlm_space::Scope capture(&field,engine.Machine().R32(0xf03f40),width);
-        if(!engine.Frame(&why))throw std::runtime_error(why);
+        {
+            vlm_space::Scope capture(&field,engine.Machine().R32(0xf03f40),width);
+            if(!engine.Frame(&why))throw std::runtime_error(why);
+        }
+        const auto* picture=&engine.Picture();
+        if(fading){
+            fading->Push(pcm.data(),735);
+            if(!fading->Frame(&why))throw std::runtime_error(why);
+            // Smoothstep from the outgoing picture to the incoming one.
+            float t=float(++fadeTick)/fadeTicks;
+            unsigned w=unsigned(256*t*t*(3-2*t));
+            const auto& a=fading->Picture();const auto& b=engine.Picture();
+            mixed.resize(b.size());
+            for(size_t i=0;i<b.size();i++){
+                uint32_t x=a[i],y=b[i],out=0;
+                for(int shift=0;shift<24;shift+=8){
+                    unsigned c=((x>>shift&255)*(256-w)+(y>>shift&255)*w)>>8;
+                    out|=c<<shift;
+                }
+                mixed[i]=out;
+            }
+            picture=&mixed;
+            if(fadeTick>=fadeTicks)fading.reset();
+        }
         analyse(pcm);++ticks;
-        layers.advance(field,engine.Picture(),width,height,levels);
-        volume.advance(engine.Picture(),width,height,levels,index);
+        layers.advance(field,*picture,width,height,levels);
+        volume.advance(*picture,width,height,levels,index);
 #endif
     }
     void snapshot(Scene& scene)const{
@@ -241,9 +290,10 @@ struct Machine {
         scene.spatial=source.samples;
         scene.stream=source.stream;
 #else
-        scene.picture=engine.Picture();
+        scene.picture=fading?mixed:engine.Picture();
 #endif
         scene.tick=ticks;
+        scene.energy=energy();scene.bass=bass();
 #ifdef LIGHT_NEON
         source.snapshot(scene.lights);
 #else

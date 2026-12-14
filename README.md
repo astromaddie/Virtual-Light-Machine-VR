@@ -47,7 +47,9 @@ AirPlay uses the existing `steam-frame-airplay.service` and `steam-frame-airplay
 | Hold View for one second | Recentre the world and panel |
 | Left grip and right stick horizontally | Change world size |
 
-In VLM, turn Ribbons and Near Lights down to zero to see the original effects alone. In Neon I've disabled the idle stick sequences so they don't spin the view.
+In VLM, turn Ribbons and Near Lights down to zero to see the original effects alone. Neon keeps Blades' own idle stick sequences, which turn the camera and spin the feedback. Set `NEON_STILL=1` before launch to hold the camera still.
+
+Set Sequence to Random Blend and the app picks the next effect for you while music plays. It holds each one for 24 to 44 seconds of sound, then changes on the next bass kick to one it hasn't shown recently. VLM starts the new effect on a second engine and mixes the two pictures over 2.5 seconds. Blades crossfades its own presets. X and Y still work and restart the timer. Silence and pause stop the clock.
 
 ## Linux desktop capture
 

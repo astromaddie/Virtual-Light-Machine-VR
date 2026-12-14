@@ -265,9 +265,37 @@ static void playlist(const fs::path& path){
     s.source=Synth;p->step(s,0);
     require(p->output.playing && p->music.sample==4*735,"source change");
 }
+static void blend(){
+    // A sequence change mixes a fresh engine in over Machine::fadeTicks.
+    auto m=std::make_unique<Machine>(0);
+    Music music;Block pcm{};Scene scene;
+    for(int i=0;i<120;i++){music.render(pcm);m->advance(pcm,0,0);}
+    auto before=m->engine.Picture();
+    music.render(pcm);m->advance(pcm,53,0,true);
+    require(m->fading!=nullptr,"blend starts");
+    for(int i=1;i<Machine::fadeTicks/2;i++){music.render(pcm);m->advance(pcm,53,0,true);}
+    m->snapshot(scene);
+    require(scene.picture!=m->engine.Picture() && scene.picture!=m->fading->Picture(),"mid-blend mix");
+    for(int i=Machine::fadeTicks/2;i<Machine::fadeTicks;i++){music.render(pcm);m->advance(pcm,53,0,true);}
+    require(!m->fading,"blend ends");
+    m->snapshot(scene);
+    require(scene.picture==m->engine.Picture() && scene.picture!=before,"after blend");
+    // Manual changes stay instant.
+    music.render(pcm);m->advance(pcm,4,0);
+    require(!m->fading,"manual change is instant");
+    // The Sequence row toggles and survives a save.
+    Settings s;s.row=7;s.change(1,0);
+    require(s.sequence==1,"sequence on");
+    auto path=fs::temp_directory_path()/"vlm-sequence-test";
+    s.save(path);Settings r;r.load(path,0);fs::remove(path);
+    require(r.sequence==1,"sequence saved");
+    for(int i=0;i<7;i++)s.navigate(1);
+    require(s.row==7,"Sequence row reachable");
+    std::cout<<"blend ok\n";
+}
 int main(int argc,char** argv)try{
     if(SDL_Init(SDL_INIT_AUDIO) || mpg123_init()!=MPG123_OK)throw std::runtime_error("audio init");
-    response();volume();visibility();feedback();
+    response();volume();visibility();feedback();blend();
     if(argc>1)playlist(argv[1]);
     gallery();
     mpg123_exit();SDL_Quit();

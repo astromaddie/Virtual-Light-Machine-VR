@@ -1,4 +1,7 @@
 #include <csignal>
+#include <random>
+#include <deque>
+#include <algorithm>
 #include <cstring>
 #include "headset.h"
 #include "controls.h"
@@ -112,6 +115,46 @@ static void capture(Settings s,const std::vector<fs::path>& files){
     if(!f || glGetError()!=GL_NO_ERROR)throw std::runtime_error("Capture failed");
     std::cerr<<"[vlm] depth samples="<<scene.spatial<<" model="<<scene.models<<" lights="<<scene.lights.size()<<"\n";
 }
+
+// Random Blend: while music is playing, hold each preset for a while and then
+// move to a random one on the next strong bass hit. Recent picks are skipped.
+struct Sequencer {
+    // VLM_SEQUENCE_SEED repeats a sequence for timing checks.
+    std::mt19937 rng{setting("VLM_SEQUENCE_SEED")?unsigned(setting("VLM_SEQUENCE_SEED")):std::random_device{}()};
+    double heard=0,dwell=0;
+    float average=0,previous=0;
+    std::deque<int> recent;
+    int last=-1;
+    double test=setting("VLM_SEQUENCE_SECONDS");
+    void restart(){
+        heard=0;
+        dwell=test>0?test:std::uniform_real_distribution<double>(24,44)(rng);
+    }
+    void update(Settings& s,const Scene& frame,double dt,bool running){
+        int count=int(effects().size());
+        if(s.preset!=last){
+            // A manual change or the start of the sequence restarts the timer.
+            if(last>=0 || !dwell)restart();
+            recent.push_back(s.preset);
+            while(int(recent.size())>std::min(8,count/2))recent.pop_front();
+            last=s.preset;
+        }
+        if(!s.sequence || !running)return;
+        if(frame.energy>.03f)heard+=dt;
+        // The bands are log-compressed, so a 15% rise above the recent
+        // average marks a kick. The built-in track gives about two a second.
+        float bass=frame.bass;
+        bool hit=bass>.1f && bass>average*1.15f && bass>previous;
+        average=std::lerp(average,bass,.05f);previous=bass;
+        if(heard<dwell || !(hit || heard>dwell+10))return;
+        int next=s.preset;
+        for(int tries=0;tries<32 && (next==s.preset || std::count(recent.begin(),recent.end(),next));tries++)
+            next=std::uniform_int_distribution<int>(0,count-1)(rng);
+        std::cerr<<"[vlm] sequence "<<s.preset<<" -> "<<next<<" after "<<heard<<" s\n";
+        s.preset=next;
+    }
+};
+
 static void session(SDL_Window* win,Settings& s,const std::vector<fs::path>& files,const fs::path& config){
     Headset headset;headset.init(win);
     auto& xr=headset.xr;
@@ -139,11 +182,17 @@ static void session(SDL_Window* win,Settings& s,const std::vector<fs::path>& fil
     uint64_t shownTick=0;
     int64_t shownTime=0;
 #endif
+    const bool timing=setting("VLM_TIMING")==1;
     auto upload=[&]{
 #ifdef LIGHT_NEON
         ++uploads;
 #endif
+        auto began=Clock::now();
         renderer.upload(frame);
+        if(timing){
+            double ms=std::chrono::duration<double,std::milli>(Clock::now()-began).count();
+            if(ms>4)std::cerr<<"[timing] upload "<<ms<<" ms at "<<frame.tick<<"\n";
+        }
         if(seconds && frame.tick>=Volume::life){
             peakLights=std::max(peakLights,frame.lights.size());
             int near=0;
@@ -158,6 +207,7 @@ static void session(SDL_Window* win,Settings& s,const std::vector<fs::path>& fil
         }
     };
     Input input;
+    Sequencer sequencer;
     while(!stopping){
         SDL_Event event;
         while(SDL_PollEvent(&event))if(event.type==SDL_QUIT)stopping=1;
@@ -197,10 +247,17 @@ static void session(SDL_Window* win,Settings& s,const std::vector<fs::path>& fil
 #else
         constexpr bool deferScene=false;
 #endif
+        sequencer.update(s,frame,elapsed,active && ok && !s.paused);
         if(worker->sync(s,active,ticks,frame,ok,deferScene))upload();
         renderer.settings(s,files,ok,headset.locate(renderer),elapsed,active);
         bool dump=probe && !captured && activeTime>=probe && active;
-        if(headset.draw(renderer,dump)){
+        auto drawStart=Clock::now();
+        bool drawn=headset.draw(renderer,dump);
+        if(timing){
+            double ms=std::chrono::duration<double,std::milli>(Clock::now()-drawStart).count();
+            if(ms>9)std::cerr<<"[timing] draw "<<ms<<" ms at "<<frame.tick<<"\n";
+        }
+        if(drawn){
             if(active)++frames;
             if(seconds && active && activeTime>=1.5){
                 if(!firstSteady)firstSteady=now;
@@ -267,6 +324,7 @@ static int run(int argc,char** argv){
         if(std::getenv("VLM_DEPTH"))s.depth=std::clamp(setting("VLM_DEPTH"),0,150);
         if(std::getenv("VLM_NEAR"))s.nearLights=std::clamp(setting("VLM_NEAR"),0,100);
         s.source=std::clamp(setting("VLM_SOURCE"),int(Synth),int(AirPlay));
+        if(setting("VLM_SEQUENCE_SECONDS")>0)s.sequence=1;
         if(s.source==Files && files.empty())throw std::runtime_error("No music files");
     }
     if(SDL_Init(SDL_INIT_VIDEO|(offline?0:SDL_INIT_AUDIO)))throw std::runtime_error(SDL_GetError());

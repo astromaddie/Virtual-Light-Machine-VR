@@ -21,7 +21,10 @@ static bool cadence(int hz){
     return count==1200 && !clock.advance(.1,false) && clock.advance(.05,true)==3;
 }
 
-int main(){
+int main(int argc,char** argv){
+    // --spin checks Blades' own rotation; otherwise check it can be held still.
+    bool spin=argc>1 && std::string(argv[1])=="--spin";
+    if(!spin)setenv("NEON_STILL","1",1);
     for(int hz:{72,80,90,120,144})if(!cadence(hz)){
         std::cerr<<"Uneven Neon cadence at "<<hz<<" Hz\n";
         return 1;
@@ -57,5 +60,7 @@ int main(){
     }
     std::cout<<"camera "<<camera*180/pi<<" deg, feedback "<<feedback*180/pi
              <<" deg, vertex travel "<<high-low<<", passes "<<geometryFrames<<"/"<<warpFrames<<"\n";
-    return geometryFrames!=1740 || warpFrames!=1740 || camera>.05f || feedback>.05f || high-low<1;
+    if(geometryFrames!=1740 || warpFrames!=1740 || high-low<1)return 1;
+    if(spin)return std::max(camera,feedback)<10*pi/180;
+    return camera>.05f || feedback>.05f;
 }
