@@ -2,6 +2,8 @@
 
 I built two music visualisers for Steam Frame. Virtual Light Machine VR runs the Jaguar light synth with 69 effects. Neon VR runs the Xbox 360 Blades visualiser with the same music panel and its own settings.
 
+I rebuilt the particle rendering in both apps for true stereoscopic depth. Particles occupy different distances and can sweep past you as the effects wrap around you. VLM places individual marks in depth; Neon carries depth through its reconstructed feedback layers and draws near lights in 3D.
+
 ## Build
 
 I use Ubuntu 24.04 or Ubuntu under WSL with Docker Buildx and Linux ARM64 emulation. Install curl, rsync, Git, Python 3 and `fonts-dejavu-core`. The scripts build their Docker image from `docker/linux.Dockerfile`. Run the command for the app you want from the checkout.
